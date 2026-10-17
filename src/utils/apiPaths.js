@@ -40,6 +40,7 @@ export const API_PATHS = {
     DELETE_BL: "/bls",
     ADD_NEW_CHARGE: "/bls/add-charge/:id_bl",
     GET_CREDIT_DOUANE: "/bls/liquidation",
+    CHANGER_CLIENT: "/bls/:id/changer-client",
   },
 
   PAIEMENTCHARGE: {

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import Select from "react-select";
 import countries from "world-countries";
-import { Package, Hash, Globe, User, Ship } from "lucide-react";
+import { Package, Hash, Globe, User, Ship, AlertTriangle } from "lucide-react";
 import API from "../../utils/axiosInstance";
 import { API_PATHS } from "../../utils/apiPaths";
 import toast from "react-hot-toast";
@@ -38,7 +38,7 @@ const UpdateBlForm = ({ bl, clients, onCancel, onSuccess }) => {
     contenance: bl?.contenance || "",
     nbrDeConteneur: bl?.nbrDeConteneur || 0,
     paysDorigine: bl?.paysDorigine || "",
-    typeConteneur: bl?.typeConteneur || "40",
+    typeDeConteneur: bl?.typeDeConteneur || "40",
     numDeclaration: bl?.numDeclaration || "",
     id_client: bl?.id_client?._id || bl?.id_client || "",
     nomTransporteur: bl?.nomTransporteur || "", // ✅ NOUVEAU
@@ -56,6 +56,17 @@ const UpdateBlForm = ({ bl, clients, onCancel, onSuccess }) => {
     ),
   }));
 
+  // --- Changement de client sur un BL déjà facturé ---
+  const userDataRaw = localStorage.getItem("_appTransit_user");
+  const userRole = userDataRaw ? JSON.parse(userDataRaw)?.role : null;
+  const clientInitial = bl?.id_client?._id || bl?.id_client || "";
+  const estFacture =
+    bl?.etatBl === "Facturé" || Number(bl?.montantFacturer || 0) > 0;
+  const clientModifie =
+    formData.id_client && String(formData.id_client) !== String(clientInitial);
+  const formatMontant = (v) =>
+    Number(v || 0).toLocaleString("fr-FR", { maximumFractionDigits: 0 });
+
   const clientOptions = clients.map((c) => ({
     value: c._id,
     label: c.nom || c.nomComplet || "Client sans nom",
@@ -64,6 +75,24 @@ const UpdateBlForm = ({ bl, clients, onCancel, onSuccess }) => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     toast.dismiss();
+
+    if (clientModifie && estFacture) {
+      if (userRole !== "admin") {
+        toast.error(
+          "Seul un administrateur peut changer le client d'un BL facturé.",
+        );
+        return;
+      }
+      const nouveauNom =
+        clientOptions.find((o) => o.value === formData.id_client)?.label ||
+        "le nouveau client";
+      const ok = window.confirm(
+        `Ce BL est facturé (${formatMontant(bl.montantFacturer)} MRU).\n\n` +
+          `Le montant sera restitué à ${bl.id_client?.nom || "l'ancien client"} ` +
+          `et débité à ${nouveauNom} (factures extra liées comprises).\n\nConfirmer ?`,
+      );
+      if (!ok) return;
+    }
 
     try {
       setLoading(true);
@@ -135,6 +164,16 @@ const UpdateBlForm = ({ bl, clients, onCancel, onSuccess }) => {
               placeholder="Changer le propriétaire..."
               isSearchable
             />
+            {clientModifie && estFacture && (
+              <div className="flex items-start gap-2 p-3 mt-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-700">
+                <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                <span>
+                  BL facturé : {formatMontant(bl.montantFacturer)} MRU seront
+                  restitués à l'ancien client et débités au nouveau.
+                  {userRole !== "admin" && " (Réservé à l'administrateur)"}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -189,9 +228,9 @@ const UpdateBlForm = ({ bl, clients, onCancel, onSuccess }) => {
           </label>
           <select
             className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:border-red-500"
-            value={formData.typeConteneur}
+            value={formData.typeDeConteneur}
             onChange={(e) =>
-              setFormData({ ...formData, typeConteneur: e.target.value })
+              setFormData({ ...formData, typeDeConteneur: e.target.value })
             }
           >
             <option value="20">20 Pieds (Standard)</option>

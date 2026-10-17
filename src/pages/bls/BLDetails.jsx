@@ -12,6 +12,7 @@ import {
   Lock,
   PlusCircle,
   Box,
+  ArrowRightLeft,
 } from "lucide-react";
 import toast, { Toaster } from "react-hot-toast";
 import API from "../../utils/axiosInstance";
@@ -41,6 +42,12 @@ const BLDetails = () => {
   const [montantFacturer, setMontantFacturer] = useState("");
   const [showAddChargeModal, setShowAddChargeModal] = useState(false);
   const [newChargeName, setNewChargeName] = useState("");
+
+  // --- Changement de client ---
+  const [showChangeClientModal, setShowChangeClientModal] = useState(false);
+  const [clientsList, setClientsList] = useState([]);
+  const [nouveauClient, setNouveauClient] = useState(null);
+  const [motifChangement, setMotifChangement] = useState("");
 
   const [formData, setFormData] = useState({
     montant: "",
@@ -119,6 +126,42 @@ const BLDetails = () => {
       }
     } catch (err) {
       toast.error(err.message || "Erreur de validation");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openChangeClientModal = async () => {
+    setNouveauClient(null);
+    setMotifChangement("");
+    setShowChangeClientModal(true);
+    if (clientsList.length === 0) {
+      try {
+        const res = await API.get(API_PATHS.CLIENTS.GET_ALL_CLIENTS);
+        setClientsList(res.data?.data || []);
+      } catch (err) {
+        toast.error(err.message || "Erreur de chargement des clients");
+      }
+    }
+  };
+
+  const handleChangeClient = async (e) => {
+    e.preventDefault();
+    if (!nouveauClient) return toast.error("Sélectionnez le nouveau client");
+    setSubmitting(true);
+    try {
+      const url = API_PATHS.BLS.CHANGER_CLIENT.replace(":id", id);
+      const response = await API.patch(url, {
+        id_client: nouveauClient.value,
+        motif: motifChangement,
+      });
+      if (response.data.success) {
+        toast.success(response.data.message || "Client modifié");
+        setShowChangeClientModal(false);
+        fetchData();
+      }
+    } catch (err) {
+      toast.error(err.message || "Erreur lors du changement de client");
     } finally {
       setSubmitting(false);
     }
@@ -247,6 +290,13 @@ const BLDetails = () => {
 
           {userRole === "admin" && (
             <div className="flex w-full sm:w-auto gap-2">
+              <button
+                onClick={openChangeClientModal}
+                className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 md:px-6 py-3 rounded-xl md:rounded-2xl font-black text-[10px] uppercase shadow-sm hover:border-amber-400 hover:text-amber-600 transition-all"
+              >
+                <ArrowRightLeft size={18} className="hidden xs:block" /> Changer
+                client
+              </button>
               {bl.montantFacturer === 0 &&
                 bl.totalChargePayer === bl.totalCharge && (
                   <button
@@ -811,6 +861,84 @@ const BLDetails = () => {
           </div>
         </Modal>
       )}
+
+      {/* CHANGEMENT DE CLIENT */}
+      <Modal
+        isOpen={showChangeClientModal}
+        onClose={() => setShowChangeClientModal(false)}
+        title="Changer le client du BL"
+      >
+        <form onSubmit={handleChangeClient} className="p-4 md:p-6 space-y-5">
+          <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100">
+            <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">
+              Client actuel
+            </p>
+            <p className="text-sm font-black uppercase text-slate-900">
+              {bl.id_client?.nom || "---"}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+              Nouveau client
+            </label>
+            <Select
+              options={clientsList
+                .filter((c) => c._id !== (bl.id_client?._id || bl.id_client))
+                .map((c) => ({ value: c._id, label: c.nom }))}
+              value={nouveauClient}
+              onChange={setNouveauClient}
+              placeholder="Rechercher un client..."
+              isSearchable
+              menuPortalTarget={document.body}
+              styles={{ menuPortal: (base) => ({ ...base, zIndex: 9999 }) }}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+              Motif (optionnel)
+            </label>
+            <textarea
+              rows="2"
+              className="w-full p-3 bg-slate-50 rounded-2xl text-sm font-semibold outline-none border-2 border-transparent focus:border-slate-900 resize-none"
+              placeholder="Ex : BL saisi sur le mauvais client"
+              value={motifChangement}
+              onChange={(e) => setMotifChangement(e.target.value)}
+            />
+          </div>
+
+          {(bl.montantFacturer || 0) > 0 && (
+            <div className="flex items-start gap-3 p-4 rounded-2xl bg-amber-50 border border-amber-200">
+              <AlertTriangle size={18} className="shrink-0 text-amber-500" />
+              <div className="text-xs font-semibold text-amber-800 space-y-1">
+                <p>
+                  Ce BL est facturé{" "}
+                  <span className="font-black">
+                    {Number(bl.montantFacturer).toLocaleString()} MRU
+                  </span>
+                  .
+                </p>
+                <p>
+                  Ce montant sera <b>restitué</b> à{" "}
+                  <b>{bl.id_client?.nom || "l'ancien client"}</b> et{" "}
+                  <b>débité</b> à{" "}
+                  <b>{nouveauClient?.label || "le nouveau client"}</b>. Les
+                  factures extra liées à ce BL suivent le même transfert.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting || !nouveauClient}
+            className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black uppercase text-xs hover:bg-[#EF233C] transition-colors disabled:opacity-50"
+          >
+            {submitting ? "Transfert en cours..." : "Confirmer le changement"}
+          </button>
+        </form>
+      </Modal>
 
       {/* AJOUT CHARGE */}
       <Modal

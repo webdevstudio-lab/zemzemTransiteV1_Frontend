@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useRef,
+  useCallback,
+} from "react";
 import {
   Search,
   PlusCircle,
@@ -41,6 +47,11 @@ const CHARGES_FIXES_NOMS = [
 
 const SORT_DIRECTIONS = { NONE: "none", ASC: "asc", DESC: "desc" };
 
+// Pagination : 100 BL au premier chargement, puis 20 à chaque fin de scroll
+const PREMIER_LOT = 50;
+const LOT_SUIVANT = 20;
+const DELAI_RECHERCHE_MS = 700;
+
 // ─── Icône de tri ──────────────────────────────────────────────────────────────
 const SortIcon = ({ direction }) => {
   if (direction === SORT_DIRECTIONS.ASC)
@@ -77,11 +88,24 @@ const AllBLs = () => {
   // --- ÉTATS ---
   const [bls, setBls] = useState([]);
   const [clients, setClients] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(true); // tout premier chargement
+  const [isFetching, setIsFetching] = useState(false); // changement de filtre
+  const [isLoadingMore, setIsLoadingMore] = useState(false); // scroll
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
   const [searchTerm, setSearchTerm] = useState(
     () => location.state?.searchTerm ?? "",
   );
+  const [debouncedSearch, setDebouncedSearch] = useState(searchTerm);
+
+  // Refs pour le scroll infini et pour ignorer les réponses obsolètes
+  const scrollContainerRef = useRef(null);
+  const sentinelRef = useRef(null);
+  const requestIdRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const blsCountRef = useRef(0);
+  const hasMoreRef = useRef(true);
   const [statusFilter, setStatusFilter] = useState(
     () => location.state?.statusFilter ?? "tous",
   );
@@ -121,29 +145,146 @@ const AllBLs = () => {
   const [selectedBL, setSelectedBL] = useState(null);
   const [activeMenu, setActiveMenu] = useState(null);
 
-  // --- CHARGEMENT DES DONNÉES ---
-  const fetchData = async (silent = false) => {
+  // --- CHARGEMENT DES DONNÉES (paginé côté serveur) ---
+  useEffect(() => {
+    blsCountRef.current = bls.length;
+  }, [bls]);
+
+  useEffect(() => {
+    hasMoreRef.current = hasMore;
+  }, [hasMore]);
+
+  // Recherche différée pour ne pas appeler l'API à chaque frappe
+  useEffect(() => {
+    const t = setTimeout(
+      () => setDebouncedSearch(searchTerm),
+      DELAI_RECHERCHE_MS,
+    );
+    return () => clearTimeout(t);
+  }, [searchTerm]);
+
+  const buildParams = useCallback(
+    (skip, limit) => {
+      const params = { skip, limit };
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+      if (statusFilter && statusFilter !== "tous") params.etatBl = statusFilter;
+      if (chargeFilters.length > 0) params.charges = chargeFilters.join(",");
+      if (sortConfig.key && sortConfig.direction !== SORT_DIRECTIONS.NONE) {
+        params.sortKey = sortConfig.key;
+        params.sortDir = sortConfig.direction;
+      }
+      return params;
+    },
+    [debouncedSearch, statusFilter, chargeFilters, sortConfig],
+  );
+
+  // Recharge depuis le début. `keepCount` permet, après une action
+  // (création, modification...), de recharger autant de lignes que déjà
+  // affichées pour ne pas perdre la position de l'utilisateur.
+  const loadFirstPage = useCallback(
+    async ({ keepCount = false, silent = false } = {}) => {
+      const requestId = ++requestIdRef.current;
+      const limit = keepCount
+        ? Math.min(Math.max(PREMIER_LOT, blsCountRef.current), 200)
+        : PREMIER_LOT;
+
+      if (silent) setIsRefreshing(true);
+      else setIsFetching(true);
+
+      try {
+        const res = await API.get(API_PATHS.BLS.GET_ALL_BL, {
+          params: buildParams(0, limit),
+        });
+        if (requestId !== requestIdRef.current) return; // réponse obsolète
+        const data = res.data?.data || {};
+        setBls(data.items || []);
+        setTotal(data.total ?? (data.items || []).length);
+        setHasMore(Boolean(data.hasMore));
+        if (!keepCount && scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = 0;
+        }
+      } catch (err) {
+        if (requestId !== requestIdRef.current) return;
+        toast.error(err.message || "Erreur de chargement des dossiers");
+      } finally {
+        if (requestId === requestIdRef.current) {
+          setIsLoading(false);
+          setIsFetching(false);
+          setIsRefreshing(false);
+          loadingMoreRef.current = false;
+          setIsLoadingMore(false);
+        }
+      }
+    },
+    [buildParams],
+  );
+
+  // Charge les 20 suivants (déclenché par le scroll)
+  const loadMore = useCallback(async () => {
+    if (loadingMoreRef.current || !hasMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setIsLoadingMore(true);
+    const requestId = requestIdRef.current;
+
     try {
-      if (!silent) setIsLoading(true);
-      else setIsRefreshing(true);
-
-      const [resBL, resClients] = await Promise.all([
-        API.get(API_PATHS.BLS.GET_ALL_BL),
-        API.get(API_PATHS.CLIENTS.GET_ALL_CLIENTS),
-      ]);
-
-      setBls(resBL.data.data || []);
-      setClients(resClients.data.data || []);
+      const res = await API.get(API_PATHS.BLS.GET_ALL_BL, {
+        params: buildParams(blsCountRef.current, LOT_SUIVANT),
+      });
+      if (requestId !== requestIdRef.current) return; // filtres changés entre-temps
+      const data = res.data?.data || {};
+      const nouveaux = data.items || [];
+      setBls((prev) => {
+        const ids = new Set(prev.map((b) => b._id));
+        return [...prev, ...nouveaux.filter((b) => !ids.has(b._id))];
+      });
+      setHasMore(Boolean(data.hasMore));
     } catch (err) {
-      toast.error(err.message || "Erreur de chargement des données");
+      if (requestId === requestIdRef.current)
+        toast.error(err.message || "Erreur de chargement des dossiers");
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (requestId === requestIdRef.current) {
+        loadingMoreRef.current = false;
+        setIsLoadingMore(false);
+      }
+    }
+  }, [buildParams]);
+
+  const fetchClients = async () => {
+    try {
+      const res = await API.get(API_PATHS.CLIENTS.GET_ALL_CLIENTS);
+      setClients(res.data.data || []);
+    } catch (err) {
+      toast.error(err.message || "Erreur de chargement des clients");
     }
   };
 
+  // Rafraîchissement après une action (création, modification, suppression)
+  const fetchData = (silent = true) =>
+    loadFirstPage({ keepCount: true, silent });
+
+  // (Re)chargement à chaque changement de filtre / recherche / tri
   useEffect(() => {
-    fetchData();
+    loadFirstPage();
+  }, [loadFirstPage]);
+
+  // Scroll infini : observe une ligne "sentinelle" en bas du tableau
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    const root = scrollContainerRef.current;
+    if (!sentinel || !root) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) loadMore();
+      },
+      { root, rootMargin: "0px 0px 200px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [loadMore, isLoading, hasMore, bls.length]);
+
+  useEffect(() => {
+    fetchClients();
 
     const handleClickOutside = () => {
       setActiveMenu(null);
@@ -213,92 +354,8 @@ const AllBLs = () => {
     }
   }, [availableTabs]);
 
-  // --- FILTRE + TRI combinés ---
-  const filteredBLs = useMemo(() => {
-    let result = bls.filter((bl) => {
-      const status = bl.etatBl?.trim();
-
-      if (status === "A validé" && !isAdmin && !isSuperviseur) return false;
-      if (status === "Facturé" && !isAdmin) return false;
-
-      const searchString = searchTerm.toLowerCase();
-      const matchesSearch =
-        bl.numBl?.toLowerCase().includes(searchString) ||
-        bl.id_client?.nom?.toLowerCase().includes(searchString) ||
-        bl.codeBl?.toLowerCase().includes(searchString);
-
-      const matchesStatus = statusFilter === "tous" || status === statusFilter;
-
-      // filtre charges non payées (multi-sélection — logique AND : toutes les charges sélectionnées doivent être non payées)
-      const matchesCharge =
-        chargeFilters.length === 0 ||
-        chargeFilters.every((filterNom) =>
-          (bl.chargesFixes || []).some(
-            (c) =>
-              c.nom?.trim().toLowerCase() === filterNom.trim().toLowerCase() &&
-              c.paye === false,
-          ),
-        );
-
-      return matchesSearch && matchesStatus && matchesCharge;
-    });
-
-    // NOUVEAU : application du tri
-    if (sortConfig.key && sortConfig.direction !== SORT_DIRECTIONS.NONE) {
-      result = [...result].sort((a, b) => {
-        let valA, valB;
-
-        switch (sortConfig.key) {
-          case "codeBl":
-            valA = a.codeBl?.toLowerCase() ?? "";
-            valB = b.codeBl?.toLowerCase() ?? "";
-            break;
-          case "numBl":
-            valA = a.numBl?.toLowerCase() ?? "";
-            valB = b.numBl?.toLowerCase() ?? "";
-            break;
-          case "client":
-            valA = a.id_client?.nom?.toLowerCase() ?? "";
-            valB = b.id_client?.nom?.toLowerCase() ?? "";
-            break;
-          case "charges":
-            valA = a.totalCharge > 0 ? a.totalChargePayer / a.totalCharge : 0;
-            valB = b.totalCharge > 0 ? b.totalChargePayer / b.totalCharge : 0;
-            break;
-          case "conteneurs":
-            valA = a.nbrDeConteneur ?? 0;
-            valB = b.nbrDeConteneur ?? 0;
-            break;
-          case "liquidation":
-            valA = a.estLiquide ? 1 : 0;
-            valB = b.estLiquide ? 1 : 0;
-            break;
-          case "statut":
-            valA = a.etatBl?.toLowerCase() ?? "";
-            valB = b.etatBl?.toLowerCase() ?? "";
-            break;
-          default:
-            return 0;
-        }
-
-        if (valA < valB)
-          return sortConfig.direction === SORT_DIRECTIONS.ASC ? -1 : 1;
-        if (valA > valB)
-          return sortConfig.direction === SORT_DIRECTIONS.ASC ? 1 : -1;
-        return 0;
-      });
-    }
-
-    return result;
-  }, [
-    bls,
-    searchTerm,
-    statusFilter,
-    isAdmin,
-    isSuperviseur,
-    chargeFilters,
-    sortConfig,
-  ]);
+  // --- FILTRE + TRI : désormais appliqués côté serveur ---
+  const filteredBLs = bls;
 
   // --- SOUS-COMPOSANTS ---
   const ChargeProgress = ({ paye, total }) => {
@@ -542,8 +599,18 @@ const AllBLs = () => {
       </div>
 
       {/* TABLEAU */}
-      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto max-h-[500px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
+      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden relative">
+        {isFetching && (
+          <div className="absolute inset-x-0 top-0 h-1 bg-red-100 overflow-hidden z-30">
+            <div className="h-full w-1/3 bg-red-500 animate-pulse" />
+          </div>
+        )}
+        <div
+          ref={scrollContainerRef}
+          className={`overflow-x-auto max-h-[500px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent transition-opacity ${
+            isFetching ? "opacity-60" : ""
+          }`}
+        >
           <table className="w-full text-left border-collapse relative">
             <thead className="sticky top-0 z-20 bg-slate-50 shadow-sm">
               <tr className="text-[11px] font-black uppercase text-slate-400 tracking-widest">
@@ -701,8 +768,24 @@ const AllBLs = () => {
                 <tr>
                   <td colSpan="8" className="px-6 py-20 text-center">
                     <p className="text-slate-400 font-bold text-sm uppercase">
-                      Aucun dossier trouvé
+                      {isFetching ? "Chargement..." : "Aucun dossier trouvé"}
                     </p>
+                  </td>
+                </tr>
+              )}
+
+              {/* Sentinelle du scroll infini : charge les 20 suivants */}
+              {filteredBLs.length > 0 && hasMore && (
+                <tr ref={sentinelRef}>
+                  <td colSpan="8" className="px-6 py-5 text-center">
+                    <div className="flex items-center justify-center gap-3 text-xs font-bold text-slate-400 uppercase tracking-widest">
+                      {isLoadingMore && (
+                        <span className="size-4 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
+                      )}
+                      {isLoadingMore
+                        ? "Chargement des dossiers suivants..."
+                        : "Faites défiler pour charger plus"}
+                    </div>
                   </td>
                 </tr>
               )}
@@ -713,7 +796,7 @@ const AllBLs = () => {
         {/* FOOTER */}
         <div className="px-6 py-4 border-t border-slate-50 bg-slate-50/30 flex items-center justify-between gap-4 flex-wrap">
           <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">
-            Total : {filteredBLs.length} Dossier(s) affiché(s)
+            {filteredBLs.length} / {total} Dossier(s) affiché(s)
           </p>
           {chargeFilters.length > 0 && (
             <p className="text-xs font-bold text-red-400 uppercase tracking-widest">
