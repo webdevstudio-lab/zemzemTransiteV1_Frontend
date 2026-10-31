@@ -20,6 +20,9 @@ import {
   FileJson,
   CheckCircle2,
   PackageOpen,
+  Upload,
+  FileArchive,
+  ShieldAlert,
 } from "lucide-react";
 import toast, { Toaster } from "react-hot-toast";
 import API from "../../utils/axiosInstance";
@@ -45,6 +48,13 @@ const SettingsPage = () => {
   const [backupInfo, setBackupInfo] = useState(null);
   const [isLoadingBackupInfo, setIsLoadingBackupInfo] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+
+  // --- ÉTATS RESTAURATION BASE DE DONNÉES ---
+  const [restoreFile, setRestoreFile] = useState(null);
+  const [showRestoreModal, setShowRestoreModal] = useState(false);
+  const [restorePassword, setRestorePassword] = useState("");
+  const [isRestoring, setIsRestoring] = useState(false);
+  const [restoreStep, setRestoreStep] = useState("");
 
   const userDataLocal = JSON.parse(
     localStorage.getItem("_appTransit_user") || "{}",
@@ -181,6 +191,71 @@ const SettingsPage = () => {
       });
     } finally {
       setIsDownloading(false);
+    }
+  };
+
+  // --- RESTAURATION D'UNE SAUVEGARDE ---
+  const handleSelectRestoreFile = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // permet de resélectionner le même fichier
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+      return toast.error("Sélectionnez une archive .zip de sauvegarde.");
+    }
+    setRestoreFile(file);
+  };
+
+  const closeRestoreModal = () => {
+    if (isRestoring) return;
+    setShowRestoreModal(false);
+    setRestorePassword("");
+  };
+
+  const handleRestore = async (e) => {
+    e.preventDefault();
+    if (!restoreFile) return toast.error("Aucun fichier sélectionné.");
+    if (!restorePassword) return toast.error("Mot de passe requis.");
+
+    const formData = new FormData();
+    formData.append("fichier", restoreFile);
+    formData.append("password", restorePassword);
+
+    setIsRestoring(true);
+    setRestoreStep("Envoi du fichier... 0%");
+    try {
+      const response = await API.post("/backup/restore", formData, {
+        timeout: 10 * 60 * 1000, // 10 min : gros fichiers / connexion lente
+        onUploadProgress: (p) => {
+          if (!p.total) return;
+          const pct = Math.round((p.loaded * 100) / p.total);
+          setRestoreStep(
+            pct < 100
+              ? `Envoi du fichier... ${pct}%`
+              : "Restauration en cours sur le serveur...",
+          );
+        },
+      });
+
+      if (response.data.success) {
+        const { collections, totalDocuments } = response.data.data;
+        setRestoreStep(
+          `✅ ${collections} collections et ${totalDocuments.toLocaleString("fr-FR")} documents restaurés.`,
+        );
+        toast.success("Base restaurée ! Reconnexion nécessaire...", {
+          duration: 4000,
+        });
+        // Les comptes utilisateurs ont été remplacés : nouvelle connexion
+        setTimeout(() => {
+          localStorage.clear();
+          window.location.href = "/login";
+        }, 3000);
+      }
+    } catch (err) {
+      setRestoreStep("");
+      setIsRestoring(false);
+      toast.error(err.message || "Échec de la restauration.", {
+        duration: 6000,
+      });
     }
   };
 
@@ -768,6 +843,89 @@ const SettingsPage = () => {
                     </div>
                   )}
                 </section>
+
+                {/* ── Restauration d'une sauvegarde (zone sensible) ── */}
+                <section className="bg-white rounded-[2rem] p-8 border-2 border-red-100 shadow-xl space-y-6">
+                  <div className="flex items-center gap-4">
+                    <div className="size-12 rounded-2xl bg-[#EF233C] flex items-center justify-center text-white shadow-lg">
+                      <Upload size={22} />
+                    </div>
+                    <div>
+                      <h2 className="text-lg font-black text-slate-900 uppercase">
+                        Restaurer une Sauvegarde
+                      </h2>
+                      <p className="text-[10px] font-bold text-red-500 uppercase tracking-widest">
+                        Remplace tout le contenu actuel de la base
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-3 bg-red-50 border border-red-100 rounded-2xl p-5">
+                    <AlertTriangle
+                      size={18}
+                      className="text-red-500 flex-shrink-0 mt-0.5"
+                    />
+                    <p className="text-xs font-bold text-red-700 leading-relaxed">
+                      Toutes les données actuelles (clients, BLs, transactions,
+                      utilisateurs...) seront{" "}
+                      <span className="font-black">supprimées</span> et
+                      remplacées par celles du fichier ZIP. Une copie de
+                      sécurité de la base actuelle est conservée sur le serveur
+                      avant l'opération. Vous devrez vous reconnecter ensuite.
+                    </p>
+                  </div>
+
+                  <label
+                    className={`flex items-center gap-4 p-5 rounded-2xl border-2 border-dashed cursor-pointer transition-all ${
+                      restoreFile
+                        ? "border-slate-900 bg-slate-50"
+                        : "border-slate-200 hover:border-slate-400 hover:bg-slate-50"
+                    }`}
+                  >
+                    <input
+                      type="file"
+                      accept=".zip,application/zip"
+                      className="hidden"
+                      onChange={handleSelectRestoreFile}
+                      disabled={isRestoring}
+                    />
+                    <div className="size-12 rounded-xl bg-white border border-slate-200 flex items-center justify-center flex-shrink-0">
+                      <FileArchive size={20} className="text-slate-500" />
+                    </div>
+                    {restoreFile ? (
+                      <div className="min-w-0">
+                        <p className="text-sm font-black text-slate-900 truncate">
+                          {restoreFile.name}
+                        </p>
+                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                          {(restoreFile.size / 1024 / 1024).toLocaleString(
+                            "fr-FR",
+                            { maximumFractionDigits: 2 },
+                          )}{" "}
+                          Mo · Cliquez pour changer de fichier
+                        </p>
+                      </div>
+                    ) : (
+                      <div>
+                        <p className="text-sm font-black text-slate-700">
+                          Sélectionner un fichier de sauvegarde
+                        </p>
+                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                          Archive .zip téléchargée depuis cette page
+                        </p>
+                      </div>
+                    )}
+                  </label>
+
+                  <button
+                    onClick={() => setShowRestoreModal(true)}
+                    disabled={!restoreFile || isRestoring}
+                    className="w-full flex items-center justify-center gap-3 bg-[#EF233C] hover:bg-red-700 text-white py-5 rounded-2xl font-black text-sm uppercase tracking-widest transition-all shadow-xl disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Upload size={20} />
+                    Restaurer cette Sauvegarde
+                  </button>
+                </section>
               </div>
             )}
 
@@ -901,6 +1059,82 @@ const SettingsPage = () => {
       </Modal>
 
       {/* MODAL DE RÉINITIALISATION */}
+      {/* MODAL CONFIRMATION RESTAURATION */}
+      <Modal
+        isOpen={showRestoreModal}
+        onClose={closeRestoreModal}
+        title="Confirmer la restauration"
+      >
+        <form onSubmit={handleRestore} className="p-6 md:p-8 space-y-6">
+          <div className="flex flex-col items-center text-center gap-3">
+            <div className="size-16 rounded-[1.5rem] bg-red-50 flex items-center justify-center">
+              <ShieldAlert className="text-[#EF233C]" size={30} />
+            </div>
+            <p className="text-sm font-bold text-slate-600 leading-relaxed">
+              La base actuelle va être{" "}
+              <span className="font-black text-red-600">
+                entièrement remplacée
+              </span>{" "}
+              par le contenu de :
+            </p>
+            <p className="px-4 py-2 bg-slate-100 rounded-xl text-xs font-black text-slate-900 break-all">
+              {restoreFile?.name}
+            </p>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-black text-slate-400 uppercase ml-2 flex items-center gap-1">
+              <Key size={12} /> Mot de passe administrateur
+            </label>
+            <input
+              type="password"
+              autoFocus
+              autoComplete="current-password"
+              disabled={isRestoring}
+              value={restorePassword}
+              onChange={(e) => setRestorePassword(e.target.value)}
+              placeholder="Votre mot de passe"
+              className="w-full p-4 bg-slate-50 rounded-2xl font-bold outline-none border-2 border-transparent focus:border-[#EF233C] transition-all disabled:opacity-60"
+            />
+          </div>
+
+          {restoreStep && (
+            <div className="flex items-center gap-3 px-4 py-3 bg-slate-900 text-white rounded-2xl">
+              {isRestoring && !restoreStep.startsWith("✅") && (
+                <Loader2 size={16} className="animate-spin flex-shrink-0" />
+              )}
+              <span className="text-xs font-bold">{restoreStep}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={closeRestoreModal}
+              disabled={isRestoring}
+              className="py-4 rounded-2xl font-black uppercase text-[10px] text-slate-400 border border-slate-100 hover:bg-slate-50 transition-colors disabled:opacity-40"
+            >
+              Annuler
+            </button>
+            <button
+              type="submit"
+              disabled={isRestoring || !restorePassword}
+              className="py-4 rounded-2xl font-black uppercase text-[10px] text-white bg-[#EF233C] hover:bg-red-700 flex items-center justify-center gap-2 transition-all shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isRestoring ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" /> En cours...
+                </>
+              ) : (
+                <>
+                  <Upload size={16} /> Restaurer
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       <Modal
         isOpen={showResetModal}
         onClose={() => !isResetting && setShowResetModal(false)}

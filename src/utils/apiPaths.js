@@ -149,6 +149,7 @@ export const API_PATHS = {
     PAYER_LIQUIDATION: "/liquidations/rembourser/:id_bl/:id_charge",
     GET_ALL_LIQUIDATION_DOUANE: "/liquidations/list/credit-douane",
     GET_ONE_LIQUIDATION_ESPECES: "/liquidations/list/regulees", //id de la liquidation
+    GET_ALL_LIQUIDATIONS_PAYEES: "/liquidations/list/toutes", // toutes les liquidations payées
     GET_ALL_LIQUIDATION: "/liquidations/", //id de la liquidation
     ANNULER_LIQUIDATION: "/liquidations/annuler/:id_bl/:id_charge", //id de la liquidation
   },

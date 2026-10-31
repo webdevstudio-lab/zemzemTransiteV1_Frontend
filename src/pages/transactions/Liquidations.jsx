@@ -59,7 +59,9 @@ const Liquidations = () => {
       const url =
         activeTab === "credit"
           ? API_PATHS.LIQUIDATION.GET_ALL_LIQUIDATION_DOUANE
-          : API_PATHS.LIQUIDATION.GET_ONE_LIQUIDATION_ESPECES;
+          : activeTab === "toutes"
+            ? API_PATHS.LIQUIDATION.GET_ALL_LIQUIDATIONS_PAYEES
+            : API_PATHS.LIQUIDATION.GET_ONE_LIQUIDATION_ESPECES;
 
       const response = await API.get(url);
       const result = response.data?.data || response.data || [];
@@ -208,7 +210,11 @@ const Liquidations = () => {
       return;
     }
     const tabLabel =
-      activeTab === "credit" ? "A_Rembourser" : "Liquidations_Payees";
+      activeTab === "credit"
+        ? "A_Rembourser"
+        : activeTab === "toutes"
+          ? "Toutes_Liquidations_Payees"
+          : "Liquidations_Payees";
     const dataToExport = filteredData.map((item) => ({
       Date: new Date(item.datePaiement).toLocaleDateString("fr-FR"),
       Heure: new Date(item.datePaiement).toLocaleTimeString("fr-FR"),
@@ -217,6 +223,9 @@ const Liquidations = () => {
       "Nom Client": item.nomClient || "",
       "Montant (MRU)": parseFloat(item.montant) || 0,
       Règlement: item.typePaiement || "",
+      ...(activeTab === "toutes" && {
+        Statut: item.isCreditDouane ? "À rembourser" : "Réglé",
+      }),
     }));
     const worksheet = XLSX.utils.json_to_sheet(dataToExport);
     const workbook = XLSX.utils.book_new();
@@ -366,6 +375,7 @@ const Liquidations = () => {
             {[
               { id: "credit", label: "À Rembourser" },
               { id: "espece", label: "Liquidation Payé" },
+              { id: "toutes", label: "Toutes les payées" },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -510,7 +520,9 @@ const Liquidations = () => {
                   <th className="px-6 py-5">Nom Client</th>
                   <th className="px-6 py-5">Montant</th>
                   <th className="px-6 py-5">Règlement</th>
-                  <th className="px-6 py-5 text-center">Action</th>
+                  <th className="px-6 py-5 text-center">
+                    {activeTab === "toutes" ? "Statut" : "Action"}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
@@ -608,6 +620,16 @@ const Liquidations = () => {
                             >
                               Régler
                             </button>
+                          ) : activeTab === "toutes" ? (
+                            <span
+                              className={`px-3 py-1 rounded-full text-[9px] font-black uppercase border ${
+                                item.isCreditDouane
+                                  ? "bg-red-50 text-red-600 border-red-100"
+                                  : "bg-emerald-50 text-emerald-600 border-emerald-100"
+                              }`}
+                            >
+                              {item.isCreditDouane ? "À rembourser" : "Réglé"}
+                            </span>
                           ) : item.typePaiement === "Credit Douane" ? (
                             <button
                               onClick={() => openModal(item)}

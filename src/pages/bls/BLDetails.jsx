@@ -20,6 +20,17 @@ import { API_PATHS } from "../../utils/apiPaths";
 import Modal from "../../components/ui/Modal";
 import Select from "react-select";
 
+// Date locale au format AAAA-MM-JJ (pour les champs <input type="date">)
+const toDateInput = (value) => {
+  const d = value ? new Date(value) : new Date();
+  if (isNaN(d.getTime())) return toDateInput();
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, "0"),
+    String(d.getDate()).padStart(2, "0"),
+  ].join("-");
+};
+
 const BLDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -55,6 +66,7 @@ const BLDetails = () => {
     type: "Espéce",
     numLiquidation: "",
     id_nouveau_agent: "", // <--- Nouveau champ
+    datePaiement: toDateInput(), // date du jour par défaut
   });
 
   // Récupération des utilisateurs
@@ -193,6 +205,7 @@ const BLDetails = () => {
       description: charge.nom,
       type: "Espéce",
       numLiquidation: charge.numLiquidation || "",
+      datePaiement: toDateInput(), // aujourd'hui par défaut, modifiable
     });
   };
 
@@ -206,6 +219,7 @@ const BLDetails = () => {
       numLiquidation:
         charge.numLiquidation !== "non renseigné" ? charge.numLiquidation : "",
       id_nouveau_agent: charge.id_user_payeur || "", // <--- Initialiser avec le payeur actuel
+      datePaiement: toDateInput(charge.datePaiement), // date déjà enregistrée
     });
   };
 
@@ -220,6 +234,7 @@ const BLDetails = () => {
         numLiquidation: formData.numLiquidation,
         montant: formData.montant,
         id_nouveau_agent: formData.id_nouveau_agent, // <--- Envoyer au backend
+        datePaiement: formData.datePaiement, // date choisie avant validation
       };
       const url = API_PATHS.PAIEMENTCHARGE.CREATE_PAIEMENT_CHARGE.replace(
         ":id_bl",
@@ -668,6 +683,27 @@ const BLDetails = () => {
                     />
                   </div>
                 )}
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-black text-slate-400 uppercase ml-2">
+                    Date du paiement
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    max={toDateInput()}
+                    className="w-full p-4 bg-slate-50 rounded-2xl font-bold outline-none border-2 border-transparent focus:border-slate-900 transition-all cursor-pointer"
+                    value={formData.datePaiement}
+                    onChange={(e) =>
+                      setFormData({ ...formData, datePaiement: e.target.value })
+                    }
+                  />
+                  {formData.datePaiement !== toDateInput() && (
+                    <p className="text-[9px] font-bold text-amber-500 uppercase ml-2">
+                      Paiement enregistré à une date antérieure
+                    </p>
+                  )}
+                </div>
 
                 <div className="space-y-1">
                   <label className="text-[10px] font-black text-slate-400 uppercase ml-2">
